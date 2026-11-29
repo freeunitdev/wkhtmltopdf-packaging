@@ -4,7 +4,10 @@ FROM ${from}
 ARG  jpeg=libjpeg-dev
 ARG  python=python
 ARG  ssl=libssl-dev
+ARG  apt_proxy=
 ENV  CFLAGS=-w CXXFLAGS=-w
+
+RUN if [ -n "$apt_proxy" ]; then echo "Acquire::http::Proxy \"$apt_proxy\";" > /etc/apt/apt.conf.d/01proxy; fi
 
 RUN apt-get update && apt-get install -y -q --no-install-recommends \
     build-essential \

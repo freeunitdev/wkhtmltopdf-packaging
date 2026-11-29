@@ -1,4 +1,4 @@
-#!/usr/bin/env python
+#!/usr/bin/env python3
 #
 # Copyright 2018-2020 wkhtmltopdf authors
 #
@@ -67,6 +67,8 @@ def docker_images(config, targets, force):
 
         image = prefix+name
         args  = ' '.join('--build-arg %s=%s' % a for a in params['args'].items())
+        if os.environ.get('APT_PROXY'):
+            args += ' --build-arg apt_proxy=%s' % os.environ['APT_PROXY']
         if force or image not in images:
             if 'from' in params.get('args', {}):
                 pull(params['args']['from'], params.get('platform') or 'linux/amd64')
