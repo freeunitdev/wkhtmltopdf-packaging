@@ -4,9 +4,12 @@ FROM ${from}
 ARG  jpeg=libjpeg-dev
 ARG  python=python
 ARG  ssl=libssl-dev
+ARG  apt_proxy=
 ENV  CFLAGS=-w CXXFLAGS=-w
 
-RUN apt-get update && apt-get install -y -q --no-install-recommends \
+# apt_proxy is used only while packages are installed; the image keeps no proxy file
+RUN if [ -n "$apt_proxy" ]; then echo "Acquire::http::Proxy \"$apt_proxy\";" > /etc/apt/apt.conf.d/01proxy; fi \
+    && apt-get update && apt-get install -y -q --no-install-recommends \
     build-essential \
     libfontconfig1-dev \
     libfreetype6-dev \
@@ -18,4 +21,4 @@ RUN apt-get update && apt-get install -y -q --no-install-recommends \
     libxrender-dev \
     $python \
     zlib1g-dev \
-    && rm -rf /var/lib/apt/lists/*
+    && rm -rf /var/lib/apt/lists/* /etc/apt/apt.conf.d/01proxy

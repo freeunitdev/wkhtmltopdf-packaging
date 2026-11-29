@@ -84,6 +84,30 @@ docker-targets:
       xfonts-base
       zlib1g
 
+  trixie:
+    source: docker/Dockerfile.debian
+    args:
+      from: debian:trixie
+      python: python3
+    output: deb
+    matrix: ['amd64']
+    depend: >
+      ca-certificates
+      fontconfig
+      libc6
+      libfreetype6
+      libjpeg62-turbo
+      libpng16-16t64
+      libssl3t64
+      libstdc++6
+      libx11-6
+      libxcb1
+      libxext6
+      libxrender1
+      xfonts-75dpi
+      xfonts-base
+      zlib1g
+
   raspberrypi.bookworm-armhf:
     source: docker/Dockerfile.debian
     args:
@@ -567,8 +591,8 @@ qt-config:
     -no-style-cde
     -openssl-linked
 
-# docker image which provides fpm
-fpm-image:      wkhtmltopdf/fpm:1.10.2-20221124
+# docker image which provides fpm, built by docker-images from docker/Dockerfile.fpm
+fpm-image:      freeunitdev/fpm:1.18.0-trixie
 
 # qemu-user-static -- allow overriding the setup for a specific target
 qemu-user-static:
