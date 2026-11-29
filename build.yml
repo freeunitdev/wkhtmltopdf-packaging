@@ -591,8 +591,8 @@ qt-config:
     -no-style-cde
     -openssl-linked
 
-# docker image which provides fpm
-fpm-image:      wkhtmltopdf/fpm:1.10.2-20221124
+# docker image which provides fpm, built by docker-images from docker/Dockerfile.fpm
+fpm-image:      freeunitdev/fpm:1.18.0-trixie
 
 # qemu-user-static -- allow overriding the setup for a specific target
 qemu-user-static:
