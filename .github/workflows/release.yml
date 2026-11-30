@@ -3,71 +3,114 @@ on:
   workflow_dispatch:
     inputs:
       wkhtmltopdf_ref:
-        description: 'Branch/Tag to use from the wkhtmltopdf/wkhtmltopdf repository'
-        required: true
-      packaging_release:
-        description: 'Release to create in wkhtmltopdf/packaging repository'
+        description: 'Tag of freeunitdev/wkhtmltopdf-legacy, for example 0.12.7'
         required: true
       packaging_iteration:
-        description: 'Iteration (useful for tagged releases)'
+        description: 'Iteration of the package'
         default: '1'
         required: true
 
+env:
+  # The release and the package version: 0.12.7-1.
+  RELEASE: ${{ inputs.wkhtmltopdf_ref }}-${{ inputs.packaging_iteration }}
+
 jobs:
   docker:
-    runs-on: ubuntu-20.04
+    runs-on: ubuntu-24.04
     strategy:
       matrix:
         package_target:
-          - almalinux8-aarch64
-          - almalinux8-ppc64le
-          - almalinux8-x86_64
-          - almalinux9-aarch64
-          - almalinux9-ppc64le
-          - almalinux9-x86_64
-          - bionic-ppc64el
-          - bookworm-amd64
-          - bookworm-arm64
-          - bookworm-i386
-          - bookworm-ppc64el
-          - buster-ppc64el
-          - bullseye-amd64
-          - bullseye-arm64
-          - bullseye-i386
-          - bullseye-ppc64el
-          - fedora37-aarch64
-          - fedora37-x86_64
-          - focal-ppc64el
-          - jammy-amd64
-          - jammy-arm64
-          - jammy-ppc64el
-          - raspberrypi.bookworm-armhf
-          - raspberrypi.bullseye-armhf
+          - trixie-amd64
       fail-fast: false
     steps:
-      - name: configure docker
-        run:  |
-          echo '{ "experimental": true }' | sudo tee /etc/docker/daemon.json
-          sudo systemctl restart docker
+      - name: install PyYAML
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends python3-yaml
+
       - name: checkout packaging
-        uses: actions/checkout@v2
+        uses: actions/checkout@v7
         with:
           path: packaging
+
       - name: checkout wkhtmltopdf with submodules
-        uses: actions/checkout@v2
+        uses: actions/checkout@v7
         with:
-          repository: wkhtmltopdf/wkhtmltopdf
+          repository: freeunitdev/wkhtmltopdf-legacy
           path: wkhtmltopdf
           submodules: true
-          ref: ${{ github.event.inputs.wkhtmltopdf_ref }}
+          ref: ${{ inputs.wkhtmltopdf_ref }}
+
       - name: build
-        run: cd packaging && python3 ./build package-docker --clean --iteration ${{ github.event.inputs.packaging_iteration }} ${{ matrix.package_target }} ../wkhtmltopdf
-      - uses: softprops/action-gh-release@v0.1.14
+        run: |
+          cd packaging
+          python3 ./build package-docker --clean --iteration "${{ inputs.packaging_iteration }}" "${{ matrix.package_target }}" ../wkhtmltopdf
+
+      - name: upload artifact
+        uses: actions/upload-artifact@v7
         with:
-          name: ${{ github.event.inputs.packaging_release }}
-          tag_name: ${{ github.event.inputs.packaging_release }}-${{ github.event.inputs.packaging_iteration }}
-          target_commitish: ${{ github.sha }}
-          files: "packaging/targets/wkhtmltox*.*"
-          fail_on_unmatched_files: false
-          draft: true
-          body: All packages were built and uploaded automatically as a part of [this run](${{ github.event.repository.html_url }}/actions/runs/${{ github.run_id }}), using this [wkhtmltopdf branch/tag](https://github.com/wkhtmltopdf/wkhtmltopdf/tree/${{ github.event.inputs.wkhtmltopdf_ref }}).
+          name: pkg-${{ matrix.package_target }}
+          path: packaging/targets/wkhtmltox*.*
+          if-no-files-found: error
+
+  release:
+    needs: docker
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: download the packages
+        uses: actions/download-artifact@v8
+        with:
+          pattern: pkg-*
+          path: dist
+          merge-multiple: true
+
+      - name: checksums
+        run: |
+          cd dist
+          sha256sum -- wkhtmltox* > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: create the release or update its packages
+        run: |
+          if gh release view "${RELEASE}" > /dev/null 2>&1; then
+            gh release upload "${RELEASE}" dist/* --clobber
+          else
+            gh release create "${RELEASE}" dist/* --target "${GITHUB_SHA}" --title "${RELEASE}" \
+              --notes "The packages of [wkhtmltopdf-legacy ${{ inputs.wkhtmltopdf_ref }}](${GITHUB_SERVER_URL}/freeunitdev/wkhtmltopdf-legacy/releases/tag/${{ inputs.wkhtmltopdf_ref }}). This [run](${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}) built them."
+          fi
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+
+  image:
+    needs: docker
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: download the Debian 13 package
+        uses: actions/download-artifact@v8
+        with:
+          name: pkg-trixie-amd64
+          path: dist
+
+      - name: build and push the image
+        # The image has only the package: use it as the source of COPY --from.
+        run: |
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}:${RELEASE}.trixie"
+          DEB="wkhtmltox_${RELEASE}.trixie_amd64.deb"
+          test -f "dist/${DEB}"
+          printf 'FROM scratch\nCOPY %s /\n' "${DEB}" > dist/Dockerfile
+          docker build \
+            --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
+            --label "org.opencontainers.image.version=${RELEASE}" \
+            --label "org.opencontainers.image.description=The wkhtmltox ${RELEASE} package for Debian 13" \
+            -t "${IMAGE}" dist
+          echo "${GH_TOKEN}" | docker login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
+          docker push "${IMAGE}"
+          echo "${IMAGE}: $(docker inspect --format '{{index .RepoDigests 0}}' "${IMAGE}")" >> "${GITHUB_STEP_SUMMARY}"
+        env:
+          GH_TOKEN: ${{ github.token }}
